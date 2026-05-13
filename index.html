@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pawsona</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Gochi+Hand&family=DM+Sans:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+  <!-- ========================================================
+       TOP NAV
+  ======================================================== -->
+  <nav class="top-nav">
+    <span class="nav-logo">Pawsona<span class="logo-dot">.</span></span>
+    <div class="nav-right">
+      <!-- DEV ONLY: clear all cats from storage -->
+      <button class="btn-dev-clear" id="btnDevClear" title="Dev: clear all cats">🗑 clear cats</button>
+      <a href="shelter.html" class="nav-shelter-link">Cat Shelter →</a>
+    </div>
+  </nav>
+
+  <!-- ========================================================
+       PANEL TOGGLE TAB
+       Sits on the left edge, always visible, opens/closes panel
+  ======================================================== -->
+  <button class="panel-tab" id="panelTab" aria-label="Toggle drawing panel">
+    <span class="panel-tab-icon" id="panelTabIcon">✏️</span>
+    <span class="panel-tab-label">Draw</span>
+  </button>
+
+  <!-- ========================================================
+       DRAWING PANEL — toggleable, open on first load
+  ======================================================== -->
+  <aside class="drawing-panel" id="drawingPanel">
+
+    <div class="panel-header">
+      <div class="panel-header-row">
+        <h1 class="panel-title">Draw your<br>Pawsona.</h1>
+        <button class="btn-fullscreen" id="btnFullscreen" title="Expand drawing canvas">⤢</button>
+      </div>
+      <p class="panel-subtitle">Draw in the guide zones. Each submission adds a cat to your space.</p>
+    </div>
+
+    <div class="canvas-wrap">
+      <img class="template-overlay" id="templateOverlay" src="assets/template.png" alt="" aria-hidden="true" />
+      <canvas id="drawingCanvas" width="400" height="400"></canvas>
+    </div>
+
+    <div class="tools-row">
+      <div class="tool-group">
+        <label class="tool-label">Size</label>
+        <input type="range" id="brushSize" min="2" max="32" value="8" />
+      </div>
+      <div class="tool-group">
+        <label class="tool-label">Colour</label>
+        <input type="color" id="brushColour" value="#3a2a1a" />
+      </div>
+      <button class="btn-tool" id="btnEraser">Eraser</button>
+      <button class="btn-tool" id="btnUndo">Undo</button>
+      <button class="btn-tool" id="btnClear">Clear</button>
+      <button class="btn-tool" id="btnToggleTemplate">Hide guide</button>
+    </div>
+
+    <div class="submit-row">
+      <input
+        type="text"
+        id="catName"
+        class="cat-name-input"
+        placeholder="Name your cat..."
+        maxlength="24"
+      />
+      <button class="btn-primary" id="btnSubmit">Add →</button>
+    </div>
+
+    <p class="panel-note">
+      Your cat joins the space and the Cat Shelter permanently.
+    </p>
+
+  </aside>
+
+  <!-- ========================================================
+       INTERACTIVE SPACE — cats live here
+  ======================================================== -->
+  <div class="interactive-space" id="interactiveSpace">
+
+    <!-- Empty state — silent, no text -->
+
+    <!-- Cats get injected here as .cat-entity elements by main.js -->
+
+    <!-- Floating reaction text layer -->
+    <div class="reaction-layer" id="reactionLayer"></div>
+
+  </div>
+
+  <!-- Interaction controls — fixed bottom, shown when cats exist -->
+  <div class="stage-controls" id="stageControls" hidden>
+    <button class="btn-interact" id="btnPetAll">🖐 Pet all</button>
+    <button class="btn-interact" id="btnWebcam">👁 Webcam</button>
+    <span class="webcam-pill" id="webcamPill" hidden>● live</span>
+  </div>
+
+  <!-- Hidden webcam video -->
+  <video id="webcamFeed" autoplay playsinline muted hidden></video>
+
+  <!-- ========================================================
+       SCRIPTS
+  ======================================================== -->
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.17.0/dist/tf.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/handpose@0.0.7/dist/handpose.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" defer></script>
+
+  <script src="js/drawing.js"></script>
+  <script src="js/rig.js"></script>
+  <script src="js/gallery.js"></script>
+  <script src="js/webcam.js"></script>
+  <script src="js/main.js"></script>
+
+</body>
+</html>

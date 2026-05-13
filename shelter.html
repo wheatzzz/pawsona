@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cat Shelter — Pawsona</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Gochi+Hand&family=DM+Sans:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body class="shelter-page">
+
+  <!-- ========================================================
+       NAV
+  ======================================================== -->
+  <nav class="shelter-nav">
+    <span class="nav-logo">Pawsona<span class="logo-dot">.</span></span>
+    <div class="nav-right">
+      <button class="btn-dev-clear" id="btnShelterClear" title="Dev: clear all cats">🗑 clear cats</button>
+      <a href="index.html" class="shelter-back">← Back</a>
+    </div>
+  </nav>
+
+  <!-- ========================================================
+       HEADER
+  ======================================================== -->
+  <div class="shelter-header">
+    <h1 class="shelter-title">Cat Shelter.</h1>
+    <p class="shelter-count" id="shelterCount">Loading...</p>
+  </div>
+
+  <!-- ========================================================
+       GALLERY GRID
+       gallery.js self-initialises and populates this on load.
+       galleryEmpty starts visible; gallery.js hides it if cats exist.
+  ======================================================== -->
+  <div class="gallery-grid" id="galleryGrid">
+    <div class="gallery-empty" id="galleryEmpty">
+      <span class="empty-icon">🐾</span>
+      <p>No cats yet. <a href="index.html" style="color:var(--orange)">Be the first.</a></p>
+    </div>
+  </div>
+
+  <!-- gallery.js handles everything — no inline script needed -->
+  <script src="js/gallery.js"></script>
+
+</body>
+</html>
