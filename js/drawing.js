@@ -1,81 +1,196 @@
 /* ============================================================
-   drawing.js — Freehand drawing canvas with undo, eraser,
-   brush size, colour picker, and template toggle.
-   Exposes: window.getDrawingDataURL(), window.clearDrawing()
+   drawing.js — Slide-by-slide drawing system
+   Tools: brush, eraser, fill, undo (Ctrl+Z), redo (Ctrl+Y)
 ============================================================ */
 
 (function () {
+document.addEventListener('DOMContentLoaded', function () {
 
-  const canvas  = document.getElementById('drawingCanvas');
-  const ctx     = canvas.getContext('2d');
-  const template = document.getElementById('templateOverlay');
-  const toggleTemplateBtn = document.getElementById('btnToggleTemplate');
-  const brushSizeInput    = document.getElementById('brushSize');
-  const brushColourInput  = document.getElementById('brushColour');
-  const eraserBtn         = document.getElementById('btnEraser');
-  const undoBtn           = document.getElementById('btnUndo');
-  const clearBtn          = document.getElementById('btnClear');
+  /* ----------------------------------------------------------
+     SLIDES
+  ---------------------------------------------------------- */
+  const SLIDES = [
+    { key: 'head',   label: 'Head',            hint: 'Draw the face & ears',           template: 'assets/head.png'   },
+    { key: 'body',   label: 'Body',            hint: 'Draw the torso',                 template: 'assets/body.png'   },
+    { key: 'lf_leg', label: 'Left Front Leg',  hint: 'Draw the front-left leg & paw',  template: 'assets/lf_leg.png' },
+    { key: 'rf_leg', label: 'Right Front Leg', hint: 'Draw the front-right leg & paw', template: 'assets/rf_leg.png' },
+    { key: 'lb_leg', label: 'Left Back Leg',   hint: 'Draw the back-left leg & paw',   template: 'assets/lb_leg.png' },
+    { key: 'rb_leg', label: 'Right Back Leg',  hint: 'Draw the back-right leg & paw',  template: 'assets/rb_leg.png' },
+    { key: 'tail',   label: 'Tail',            hint: 'Draw the tail — bottom-left end connects to body', template: 'assets/tail.png' },
+  ];
 
-  /* --- State --- */
-  let painting   = false;
-  let isEraser   = false;
-  let history    = [];          // array of ImageData snapshots for undo
-  const MAX_HIST = 20;
+  /* ----------------------------------------------------------
+     STATE — all declared at top level
+  ---------------------------------------------------------- */
+  let currentSlide    = 0;
+  let painting        = false;
+  let isEraser        = false;
+  let isFill          = false;
+  let templateVisible = true;
 
-  /* --- Initial canvas fill (transparent) --- */
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const partCanvases = {};  // key → offscreen canvas
+  const partHistory  = {};  // key → undo stack (ImageData[])
+  const partRedo     = {};  // key → redo stack (ImageData[])
 
-  /* --- Save snapshot to history --- */
-  function saveSnapshot() {
-    if (history.length >= MAX_HIST) history.shift();
-    history.push(ctx.getImageData(0, 0, canvas.width, canvas.height));
+  SLIDES.forEach(s => {
+    const c = document.createElement('canvas');
+    c.width  = 400;
+    c.height = 400;
+    partCanvases[s.key] = c;
+    partHistory[s.key]  = [];
+    partRedo[s.key]     = [];
+  });
+
+  /* ----------------------------------------------------------
+     DOM REFS
+  ---------------------------------------------------------- */
+  const slideTitle   = document.getElementById('slideTitle');
+  const slideHint    = document.getElementById('slideHint');
+  const slideCounter = document.getElementById('slideCounter');
+  const progressFill = document.getElementById('progressFill');
+  const drawCanvas   = document.getElementById('drawingCanvas');
+  const ctx          = drawCanvas.getContext('2d', { willReadFrequently: true });
+  const templateImg  = document.getElementById('templateOverlay');
+  const brushSizeEl  = document.getElementById('brushSize');
+  const brushColour  = document.getElementById('brushColour');
+  const eraserBtn    = document.getElementById('btnEraser');
+  const fillBtn      = document.getElementById('btnFill');
+  const undoBtn      = document.getElementById('btnUndo');
+  const redoBtn      = document.getElementById('btnRedo');
+  const clearBtn     = document.getElementById('btnClear');
+  const toggleTplBtn = document.getElementById('btnToggleTemplate');
+  const nextBtn      = document.getElementById('btnNext');
+  const backBtn      = document.getElementById('btnBack');
+
+  /* ----------------------------------------------------------
+     LOAD SLIDE
+  ---------------------------------------------------------- */
+  function loadSlide(index) {
+    // Save current canvas to offscreen store
+    if (index !== currentSlide) {
+      partCanvases[SLIDES[currentSlide].key]
+        .getContext('2d')
+        .putImageData(ctx.getImageData(0, 0, 400, 400), 0, 0);
+    }
+
+    currentSlide = index;
+    const slide  = SLIDES[index];
+
+    slideTitle.textContent   = slide.label;
+    slideHint.textContent    = slide.hint;
+    slideCounter.textContent = `${index + 1} / ${SLIDES.length}`;
+    progressFill.style.width = `${((index + 1) / SLIDES.length) * 100}%`;
+
+    // Restore this part's drawing
+    ctx.clearRect(0, 0, 400, 400);
+    ctx.drawImage(partCanvases[slide.key], 0, 0);
+
+    // Template guide
+    templateImg.src = slide.template;
+    templateImg.classList.remove('hidden');
+    templateVisible          = true;
+    toggleTplBtn.textContent = 'Hide guide';
+
+    // Reset tools
+    setMode('brush');
+
+    backBtn.style.visibility = index === 0 ? 'hidden' : 'visible';
+    nextBtn.textContent      = index === SLIDES.length - 1 ? 'Preview →' : 'Next →';
   }
 
-  /* --- Get canvas coords from mouse or touch event --- */
+  /* ----------------------------------------------------------
+     MODE HELPER — sets active tool cleanly
+  ---------------------------------------------------------- */
+  function setMode(mode) {
+    isEraser = mode === 'eraser';
+    isFill   = mode === 'fill';
+
+    eraserBtn.classList.toggle('active', isEraser);
+    fillBtn   && fillBtn.classList.toggle('active', isFill);
+
+    eraserBtn.textContent = isEraser ? 'Drawing' : 'Eraser';
+    drawCanvas.style.cursor = 'crosshair';
+  }
+
+  /* ----------------------------------------------------------
+     UNDO / REDO
+  ---------------------------------------------------------- */
+  function saveSnapshot() {
+    const key = SLIDES[currentSlide].key;
+    const h   = partHistory[key];
+    if (h.length >= 20) h.shift();
+    h.push(ctx.getImageData(0, 0, 400, 400));
+    partRedo[key] = []; // new action clears redo
+  }
+
+  function doUndo() {
+    const key  = SLIDES[currentSlide].key;
+    const hist = partHistory[key];
+    const redo = partRedo[key];
+    if (hist.length === 0) return;
+    redo.push(ctx.getImageData(0, 0, 400, 400));
+    ctx.putImageData(hist.pop(), 0, 0);
+  }
+
+  function doRedo() {
+    const key  = SLIDES[currentSlide].key;
+    const hist = partHistory[key];
+    const redo = partRedo[key];
+    if (redo.length === 0) return;
+    hist.push(ctx.getImageData(0, 0, 400, 400));
+    ctx.putImageData(redo.pop(), 0, 0);
+  }
+
+  /* ----------------------------------------------------------
+     CANVAS POSITION HELPER
+  ---------------------------------------------------------- */
   function getPos(e) {
-    const rect = canvas.getBoundingClientRect();
-    const scaleX = canvas.width  / rect.width;
-    const scaleY = canvas.height / rect.height;
-    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+    const rect   = drawCanvas.getBoundingClientRect();
+    const scaleX = drawCanvas.width  / rect.width;
+    const scaleY = drawCanvas.height / rect.height;
+    const src    = e.touches ? e.touches[0] : e;
     return {
-      x: (clientX - rect.left) * scaleX,
-      y: (clientY - rect.top)  * scaleY,
+      x: (src.clientX - rect.left) * scaleX,
+      y: (src.clientY - rect.top)  * scaleY,
     };
   }
 
-  /* --- Start stroke --- */
+  function brushSize() { return parseInt(brushSizeEl.value, 10); }
+
+  /* ----------------------------------------------------------
+     DRAWING — only fires when NOT in fill mode
+  ---------------------------------------------------------- */
   function startDraw(e) {
+    if (isFill) return;
     e.preventDefault();
     saveSnapshot();
     painting = true;
     const { x, y } = getPos(e);
+
+    // Place a dot on click/tap
     ctx.beginPath();
-    ctx.moveTo(x, y);
-    // Place a dot for single clicks
     ctx.arc(x, y, brushSize() / 2, 0, Math.PI * 2);
-    ctx.fillStyle = isEraser ? 'rgba(0,0,0,0)' : brushColourInput.value;
     if (isEraser) {
       ctx.save();
       ctx.globalCompositeOperation = 'destination-out';
+      ctx.fillStyle = 'rgba(0,0,0,1)';
       ctx.fill();
       ctx.restore();
     } else {
+      ctx.fillStyle = brushColour.value;
       ctx.fill();
     }
     ctx.beginPath();
     ctx.moveTo(x, y);
   }
 
-  /* --- Continue stroke --- */
-  function draw(e) {
-    if (!painting) return;
+  function continueDraw(e) {
+    if (!painting || isFill) return;
     e.preventDefault();
     const { x, y } = getPos(e);
-    ctx.lineWidth   = brushSize();
-    ctx.lineCap     = 'round';
-    ctx.lineJoin    = 'round';
-
+    ctx.lineWidth = brushSize();
+    ctx.lineCap   = 'round';
+    ctx.lineJoin  = 'round';
     if (isEraser) {
       ctx.save();
       ctx.globalCompositeOperation = 'destination-out';
@@ -86,8 +201,8 @@
       ctx.moveTo(x, y);
       ctx.restore();
     } else {
-      ctx.strokeStyle = brushColourInput.value;
       ctx.globalCompositeOperation = 'source-over';
+      ctx.strokeStyle = brushColour.value;
       ctx.lineTo(x, y);
       ctx.stroke();
       ctx.beginPath();
@@ -95,82 +210,270 @@
     }
   }
 
-  /* --- End stroke --- */
-  function endDraw(e) {
-    if (!painting) return;
+  function endDraw() {
+    if (!painting || isFill) return;
     painting = false;
     ctx.beginPath();
   }
 
-  /* --- Brush size helper --- */
-  function brushSize() {
-    return parseInt(brushSizeInput.value, 10);
+  // Drawing listeners
+  drawCanvas.addEventListener('mousedown',  startDraw);
+  drawCanvas.addEventListener('mousemove',  continueDraw);
+  drawCanvas.addEventListener('mouseup',    endDraw);
+  drawCanvas.addEventListener('mouseleave', endDraw);
+  drawCanvas.addEventListener('touchstart', startDraw,    { passive: false });
+  drawCanvas.addEventListener('touchmove',  continueDraw, { passive: false });
+  drawCanvas.addEventListener('touchend',   endDraw);
+
+  /* ----------------------------------------------------------
+     FILL — only fires when in fill mode
+  ---------------------------------------------------------- */
+  drawCanvas.addEventListener('mousedown', (e) => {
+    if (!isFill) return;
+    e.preventDefault();
+    const { x, y } = getPos(e);
+    floodFill(Math.round(x), Math.round(y), brushColour.value);
+  });
+
+  drawCanvas.addEventListener('touchstart', (e) => {
+    if (!isFill) return;
+    e.preventDefault();
+    const { x, y } = getPos(e);
+    floodFill(Math.round(x), Math.round(y), brushColour.value);
+  }, { passive: false });
+
+  /* ----------------------------------------------------------
+     FLOOD FILL
+  ---------------------------------------------------------- */
+  function floodFill(startX, startY, fillColour) {
+    saveSnapshot();
+
+    const W   = 400;
+    const H   = 400;
+    const img = ctx.getImageData(0, 0, W, H);
+    const d   = img.data;
+
+    // Parse fill colour to RGBA
+    const tmp  = document.createElement('canvas');
+    tmp.width  = tmp.height = 1;
+    const tc   = tmp.getContext('2d');
+    tc.fillStyle = fillColour;
+    tc.fillRect(0, 0, 1, 1);
+    const [fr, fg, fb, fa] = tc.getImageData(0, 0, 1, 1).data;
+
+    // Target colour at click point
+    const si = (startY * W + startX) * 4;
+    const tr = d[si], tg = d[si+1], tb = d[si+2], ta = d[si+3];
+
+    // Already same colour — nothing to do
+    if (tr===fr && tg===fg && tb===fb && ta===fa) return;
+
+    const TOLERANCE = 30;
+    function matches(i) {
+      return Math.abs(d[i]-tr)   < TOLERANCE &&
+             Math.abs(d[i+1]-tg) < TOLERANCE &&
+             Math.abs(d[i+2]-tb) < TOLERANCE &&
+             Math.abs(d[i+3]-ta) < TOLERANCE;
+    }
+    function paint(i) { d[i]=fr; d[i+1]=fg; d[i+2]=fb; d[i+3]=fa; }
+
+    const queue   = [startX + startY * W];
+    const visited = new Uint8Array(W * H);
+    visited[startY * W + startX] = 1;
+
+    while (queue.length) {
+      const pos = queue.pop();
+      const i   = pos * 4;
+      if (!matches(i)) continue;
+      paint(i);
+
+      const x = pos % W;
+      const y = (pos / W) | 0;
+      if (x > 0     && !visited[pos-1])  { visited[pos-1]=1;  queue.push(pos-1);  }
+      if (x < W-1   && !visited[pos+1])  { visited[pos+1]=1;  queue.push(pos+1);  }
+      if (y > 0     && !visited[pos-W])  { visited[pos-W]=1;  queue.push(pos-W);  }
+      if (y < H-1   && !visited[pos+W])  { visited[pos+W]=1;  queue.push(pos+W);  }
+    }
+
+    ctx.putImageData(img, 0, 0);
   }
 
-  /* --- Event listeners (mouse) --- */
-  canvas.addEventListener('mousedown',  startDraw);
-  canvas.addEventListener('mousemove',  draw);
-  canvas.addEventListener('mouseup',    endDraw);
-  canvas.addEventListener('mouseleave', endDraw);
-
-  /* --- Event listeners (touch) --- */
-  canvas.addEventListener('touchstart', startDraw, { passive: false });
-  canvas.addEventListener('touchmove',  draw,      { passive: false });
-  canvas.addEventListener('touchend',   endDraw);
-
-  /* --- Eraser toggle --- */
+  /* ----------------------------------------------------------
+     TOOL BUTTON LISTENERS
+  ---------------------------------------------------------- */
   eraserBtn.addEventListener('click', () => {
-    isEraser = !isEraser;
-    eraserBtn.classList.toggle('active', isEraser);
-    eraserBtn.textContent = isEraser ? 'Drawing' : 'Eraser';
+    setMode(isEraser ? 'brush' : 'eraser');
   });
 
-  /* --- Undo --- */
-  undoBtn.addEventListener('click', () => {
-    if (history.length === 0) return;
-    ctx.putImageData(history.pop(), 0, 0);
+  fillBtn && fillBtn.addEventListener('click', () => {
+    setMode(isFill ? 'brush' : 'fill');
   });
 
-  /* --- Clear --- */
+  undoBtn.addEventListener('click', doUndo);
+  redoBtn && redoBtn.addEventListener('click', doRedo);
+
   clearBtn.addEventListener('click', () => {
     saveSnapshot();
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.clearRect(0, 0, 400, 400);
   });
 
-  /* --- Template toggle --- */
-  let templateVisible = true;
-  toggleTemplateBtn.addEventListener('click', () => {
+  toggleTplBtn.addEventListener('click', () => {
     templateVisible = !templateVisible;
-    template.classList.toggle('hidden', !templateVisible);
-    toggleTemplateBtn.textContent = templateVisible ? 'Hide guide' : 'Show guide';
+    templateImg.classList.toggle('hidden', !templateVisible);
+    toggleTplBtn.textContent = templateVisible ? 'Hide guide' : 'Show guide';
   });
 
   /* ----------------------------------------------------------
-     Public API
+     KEYBOARD SHORTCUTS
+     Ctrl+Z = undo   Ctrl+Y / Ctrl+Shift+Z = redo
+     E = eraser      F = fill      D = brush
   ---------------------------------------------------------- */
+  document.addEventListener('keydown', (e) => {
+    if (e.target.tagName === 'INPUT') return;
+    const ctrl = e.ctrlKey || e.metaKey;
 
-  /**
-   * Returns the drawing as a base64 PNG data URL.
-   * Used by main.js on submit.
-   */
+    if (ctrl && !e.shiftKey && (e.key === 'z' || e.key === 'Z')) {
+      e.preventDefault(); doUndo();
+    } else if (ctrl && (e.key === 'y' || e.key === 'Y')) {
+      e.preventDefault(); doRedo();
+    } else if (ctrl && e.shiftKey && (e.key === 'z' || e.key === 'Z')) {
+      e.preventDefault(); doRedo();
+    } else if (!ctrl && (e.key === 'e' || e.key === 'E')) {
+      setMode(isEraser ? 'brush' : 'eraser');
+    } else if (!ctrl && (e.key === 'f' || e.key === 'F')) {
+      setMode(isFill ? 'brush' : 'fill');
+    } else if (!ctrl && (e.key === 'd' || e.key === 'D')) {
+      setMode('brush');
+    }
+  });
+
+  /* ----------------------------------------------------------
+     NAVIGATION
+  ---------------------------------------------------------- */
+  nextBtn.addEventListener('click', () => {
+    partCanvases[SLIDES[currentSlide].key]
+      .getContext('2d')
+      .putImageData(ctx.getImageData(0, 0, 400, 400), 0, 0);
+
+    if (currentSlide < SLIDES.length - 1) {
+      loadSlide(currentSlide + 1);
+    } else {
+      showPreview();
+    }
+  });
+
+  backBtn.addEventListener('click', () => {
+    if (currentSlide === 0) return;
+    partCanvases[SLIDES[currentSlide].key]
+      .getContext('2d')
+      .putImageData(ctx.getImageData(0, 0, 400, 400), 0, 0);
+    loadSlide(currentSlide - 1);
+  });
+
+  /* ----------------------------------------------------------
+     PREVIEW
+  ---------------------------------------------------------- */
+  function showPreview() {
+    const panelContent = document.getElementById('drawingPanelContent');
+    const preview      = document.getElementById('previewScreen');
+    const prvCanvas    = document.getElementById('previewCanvas');
+    const thumbStrip   = document.getElementById('thumbnailStrip');
+
+    if (!panelContent || !preview) {
+      console.error('Pawsona: preview elements not found');
+      return;
+    }
+
+    panelContent.hidden = true;
+    preview.hidden      = false;
+
+    if (prvCanvas && window.renderCatOnCanvas) {
+      window.renderCatOnCanvas(prvCanvas, getPartDataURLs(), 'idle');
+    }
+
+    if (thumbStrip) {
+      thumbStrip.innerHTML = '';
+      SLIDES.forEach((slide, i) => {
+        const wrap = document.createElement('div');
+        wrap.className = 'thumb-wrap';
+
+        const thumb = document.createElement('canvas');
+        thumb.width  = 80;
+        thumb.height = 80;
+        thumb.className = 'thumb-canvas';
+        thumb.getContext('2d').drawImage(partCanvases[slide.key], 0, 0, 80, 80);
+
+        const lbl = document.createElement('span');
+        lbl.className   = 'thumb-label';
+        lbl.textContent = slide.label;
+
+        const btn = document.createElement('button');
+        btn.className   = 'btn-redraw';
+        btn.textContent = '✏️ Redo';
+        btn.addEventListener('click', () => goBackToSlide(i));
+
+        wrap.appendChild(thumb);
+        wrap.appendChild(lbl);
+        wrap.appendChild(btn);
+        thumbStrip.appendChild(wrap);
+      });
+    }
+  }
+
+  function goBackToSlide(index) {
+    document.getElementById('previewScreen').hidden      = true;
+    document.getElementById('drawingPanelContent').hidden = false;
+    loadSlide(index);
+  }
+
+  const backToDrawingBtn = document.getElementById('btnBackToDrawing');
+  if (backToDrawingBtn) {
+    backToDrawingBtn.addEventListener('click', () => goBackToSlide(SLIDES.length - 1));
+  }
+
+  /* ----------------------------------------------------------
+     PUBLIC API
+  ---------------------------------------------------------- */
+  // Returns object of dataURLs for each part — compressed to 150×150 PNG
+  // PNG preserves transparency unlike JPEG
+  function getPartDataURLs() {
+    const result = {};
+    SLIDES.forEach(s => {
+      const src   = partCanvases[s.key];
+      const small = document.createElement('canvas');
+      small.width  = 150;
+      small.height = 150;
+      small.getContext('2d').drawImage(src, 0, 0, 150, 150);
+      result[s.key] = small.toDataURL('image/png');
+    });
+    return result;
+  }
+
+  window.getPartDataURLs = getPartDataURLs;
+
+  window.clearAllParts = function () {
+    SLIDES.forEach(s => {
+      partCanvases[s.key].getContext('2d').clearRect(0, 0, 400, 400);
+      partHistory[s.key] = [];
+      partRedo[s.key]    = [];
+    });
+    ctx.clearRect(0, 0, 400, 400);
+    currentSlide = 0;
+    document.getElementById('previewScreen').hidden       = true;
+    document.getElementById('drawingPanelContent').hidden = false;
+    loadSlide(0);
+  };
+
   window.getDrawingDataURL = function () {
-    // Check if anything has been drawn (not just a blank canvas)
-    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-    const hasContent = pixels.some((v, i) => i % 4 === 3 && v > 0); // check alpha channel
-    if (!hasContent) return null;
-    return canvas.toDataURL('image/png');
+    const c      = partCanvases['body'];
+    const pixels = c.getContext('2d').getImageData(0, 0, 400, 400).data;
+    return pixels.some((v, i) => i % 4 === 3 && v > 0) ? c.toDataURL('image/png') : null;
   };
 
-  /**
-   * Clears the canvas (called after successful submit).
-   */
-  window.clearDrawing = function () {
-    history = [];
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    // Reset eraser state
-    isEraser = false;
-    eraserBtn.classList.remove('active');
-    eraserBtn.textContent = 'Eraser';
-  };
+  /* ----------------------------------------------------------
+     INIT
+  ---------------------------------------------------------- */
+  loadSlide(0);
 
+}); // end DOMContentLoaded
 })();

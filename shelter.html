@@ -42,8 +42,9 @@
     </div>
   </div>
 
-  <!-- gallery.js handles everything — no inline script needed -->
-  <script src="js/gallery.js"></script>
+  <!-- rig.js must load before gallery.js so renderCatOnCanvas is available -->
+  <script src="js/rig.js" defer></script>
+  <script src="js/gallery.js" defer></script>
 
 </body>
 </html>

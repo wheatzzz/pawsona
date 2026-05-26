@@ -17,15 +17,13 @@
   <nav class="top-nav">
     <span class="nav-logo">Pawsona<span class="logo-dot">.</span></span>
     <div class="nav-right">
-      <!-- DEV ONLY: clear all cats from storage -->
-      <button class="btn-dev-clear" id="btnDevClear" title="Dev: clear all cats">🗑 clear cats</button>
+      <button class="btn-dev-clear" id="btnDevClear">🗑 clear cats</button>
       <a href="shelter.html" class="nav-shelter-link">Cat Shelter →</a>
     </div>
   </nav>
 
   <!-- ========================================================
        PANEL TOGGLE TAB
-       Sits on the left edge, always visible, opens/closes panel
   ======================================================== -->
   <button class="panel-tab" id="panelTab" aria-label="Toggle drawing panel">
     <span class="panel-tab-icon" id="panelTabIcon">✏️</span>
@@ -33,70 +31,131 @@
   </button>
 
   <!-- ========================================================
-       DRAWING PANEL — toggleable, open on first load
+       DRAWING PANEL
   ======================================================== -->
   <aside class="drawing-panel" id="drawingPanel">
 
-    <div class="panel-header">
-      <div class="panel-header-row">
-        <h1 class="panel-title">Draw your<br>Pawsona.</h1>
-        <button class="btn-fullscreen" id="btnFullscreen" title="Expand drawing canvas">⤢</button>
+    <!-- ── SLIDE DRAWING VIEW ── -->
+    <div id="drawingPanelContent">
+
+      <!-- Progress bar -->
+      <div class="slide-progress">
+        <div class="slide-progress-fill" id="progressFill"></div>
       </div>
-      <p class="panel-subtitle">Draw in the guide zones. Each submission adds a cat to your space.</p>
-    </div>
 
-    <div class="canvas-wrap">
-      <img class="template-overlay" id="templateOverlay" src="assets/template.png" alt="" aria-hidden="true" />
-      <canvas id="drawingCanvas" width="400" height="400"></canvas>
-    </div>
-
-    <div class="tools-row">
-      <div class="tool-group">
-        <label class="tool-label">Size</label>
-        <input type="range" id="brushSize" min="2" max="32" value="8" />
+      <!-- Slide header -->
+      <div class="slide-header">
+        <div class="slide-title-row">
+          <h1 class="panel-title" id="slideTitle">Head</h1>
+          <div class="slide-header-actions">
+            <span class="slide-counter" id="slideCounter">1 / 7</span>
+            <button class="btn-fullscreen" id="btnFullscreen" title="Expand canvas">⤢</button>
+          </div>
+        </div>
+        <p class="panel-subtitle" id="slideHint">Draw the face &amp; ears</p>
       </div>
-      <div class="tool-group">
-        <label class="tool-label">Colour</label>
-        <input type="color" id="brushColour" value="#3a2a1a" />
+
+      <!-- Canvas -->
+      <div class="canvas-wrap">
+        <img class="template-overlay" id="templateOverlay" src="assets/head.png" alt="" aria-hidden="true" />
+        <canvas id="drawingCanvas" width="400" height="400"></canvas>
       </div>
-      <button class="btn-tool" id="btnEraser">Eraser</button>
-      <button class="btn-tool" id="btnUndo">Undo</button>
-      <button class="btn-tool" id="btnClear">Clear</button>
-      <button class="btn-tool" id="btnToggleTemplate">Hide guide</button>
-    </div>
 
-    <div class="submit-row">
-      <input
-        type="text"
-        id="catName"
-        class="cat-name-input"
-        placeholder="Name your cat..."
-        maxlength="24"
-      />
-      <button class="btn-primary" id="btnSubmit">Add →</button>
-    </div>
+      <!-- Tools -->
+      <div class="tools-row">
+        <div class="tool-group">
+          <label class="tool-label">Size</label>
+          <input type="range" id="brushSize" min="2" max="32" value="8" />
+        </div>
+        <div class="tool-group">
+          <label class="tool-label">Colour</label>
+          <input type="color" id="brushColour" value="#3a2a1a" />
+        </div>
+        <button class="btn-tool" id="btnFill" title="Fill (F)">Fill</button>
+        <button class="btn-tool" id="btnEraser" title="Eraser (E)">Eraser</button>
+        <button class="btn-tool" id="btnUndo" title="Undo (Ctrl+Z)">Undo</button>
+        <button class="btn-tool" id="btnRedo" title="Redo (Ctrl+Y)">Redo</button>
+        <button class="btn-tool" id="btnClear">Clear</button>
+        <button class="btn-tool" id="btnToggleTemplate">Hide guide</button>
+      </div>
 
-    <p class="panel-note">
-      Your cat joins the space and the Cat Shelter permanently.
-    </p>
+      <!-- Navigation -->
+      <div class="slide-nav">
+        <button class="btn-tool" id="btnBack" style="visibility:hidden">← Back</button>
+        <p class="shortcut-hint">Ctrl+Z · Ctrl+Y · F fill · E erase</p>
+        <button class="btn-primary" id="btnNext">Next →</button>
+      </div>
+
+    </div>
+    <!-- END SLIDE DRAWING VIEW -->
+
+    <!-- ── PREVIEW SCREEN (slide 8 style) ── -->
+    <div id="previewScreen" hidden>
+
+      <!-- Progress bar — full -->
+      <div class="slide-progress">
+        <div class="slide-progress-fill" style="width:100%"></div>
+      </div>
+
+      <div style="display:flex; flex-direction:column; gap:0.85rem; padding:1.1rem 1.25rem 1.5rem; flex:1; overflow-y:auto;">
+
+        <!-- Header matches slide header -->
+        <div class="slide-header">
+          <div class="slide-title-row">
+            <h1 class="panel-title">Looking good!</h1>
+            <span class="slide-counter">8 / 8</span>
+          </div>
+          <p class="panel-subtitle">Tap any part below to redraw it.</p>
+        </div>
+
+        <!-- Preview canvas — same width as drawing canvas -->
+        <div class="canvas-wrap" style="cursor:default;">
+          <canvas id="previewCanvas" width="240" height="240"
+            style="width:100%; height:100%; display:block;"></canvas>
+        </div>
+
+        <!-- Thumbnail strip -->
+        <div class="thumbnail-strip" id="thumbnailStrip"></div>
+
+        <!-- Tail hint -->
+        <div class="tail-hint">
+          🐾 <strong>Tail:</strong> the bottom-left end of your tail drawing connects to the body.
+        </div>
+
+        <!-- Name + submit — mirrors slide-nav row -->
+        <div class="submit-row">
+          <input
+            type="text"
+            id="catName"
+            class="cat-name-input"
+            placeholder="Name your cat..."
+            maxlength="24"
+          />
+          <button class="btn-primary" id="btnSubmit">Add →</button>
+        </div>
+
+        <!-- Back to last slide -->
+        <div class="slide-nav" style="padding-top:0;">
+          <button class="btn-tool" id="btnBackToDrawing">← Back to drawing</button>
+        </div>
+
+      </div>
+    </div>
+    <!-- END PREVIEW SCREEN -->
 
   </aside>
 
+
   <!-- ========================================================
-       INTERACTIVE SPACE — cats live here
+       INTERACTIVE SPACE
   ======================================================== -->
   <div class="interactive-space" id="interactiveSpace">
-
-    <!-- Empty state — silent, no text -->
-
-    <!-- Cats get injected here as .cat-entity elements by main.js -->
-
-    <!-- Floating reaction text layer -->
     <div class="reaction-layer" id="reactionLayer"></div>
-
   </div>
 
-  <!-- Interaction controls — fixed bottom, shown when cats exist -->
+  <!-- ========================================================
+       STAGE CONTROLS
+  ======================================================== -->
   <div class="stage-controls" id="stageControls" hidden>
     <button class="btn-interact" id="btnPetAll">🖐 Pet all</button>
     <button class="btn-interact" id="btnWebcam">👁 Webcam</button>
@@ -113,11 +172,11 @@
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/handpose@0.0.7/dist/handpose.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" defer></script>
 
-  <script src="js/drawing.js"></script>
-  <script src="js/rig.js"></script>
-  <script src="js/gallery.js"></script>
-  <script src="js/webcam.js"></script>
-  <script src="js/main.js"></script>
+  <script src="js/drawing.js" defer></script>
+  <script src="js/rig.js" defer></script>
+  <script src="js/gallery.js" defer></script>
+  <script src="js/webcam.js" defer></script>
+  <script src="js/main.js" defer></script>
 
 </body>
 </html>

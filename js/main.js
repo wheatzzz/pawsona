@@ -1,10 +1,8 @@
 /* ============================================================
    main.js — Pawsona
-   - Panel toggles open/closed via tab button
-   - Each submission adds a new cat entity to the space
-   - Pet All / Hiss affects every cat simultaneously
-   - Cats walk around the space (basic walk loop, full rig Week 3)
-   - Dev clear button wipes localStorage
+   Updated for 7-part slide drawing system.
+   On submit: gets partDataURLs from drawing.js, passes to rig.
+   Each cat entity stores parts separately from imageData.
 ============================================================ */
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -12,29 +10,27 @@ document.addEventListener('DOMContentLoaded', () => {
   /* ----------------------------------------------------------
      Elements
   ---------------------------------------------------------- */
-  const drawingPanel    = document.getElementById('drawingPanel');
-  const panelTab        = document.getElementById('panelTab');
-  const panelTabIcon    = document.getElementById('panelTabIcon');
+  const drawingPanel     = document.getElementById('drawingPanel');
+  const panelTab         = document.getElementById('panelTab');
+  const panelTabIcon     = document.getElementById('panelTabIcon');
   const interactiveSpace = document.getElementById('interactiveSpace');
-  const spaceEmpty      = document.getElementById('spaceEmpty'); // may be null (element removed)
-  const stageControls   = document.getElementById('stageControls');
-  const catNameInput    = document.getElementById('catName');
-  const submitBtn       = document.getElementById('btnSubmit');
-  const btnPetAll       = document.getElementById('btnPetAll');
-  const btnWebcam       = document.getElementById('btnWebcam');
-  const webcamPill      = document.getElementById('webcamPill');
-  const btnFullscreen   = document.getElementById('btnFullscreen');
-  const btnDevClear     = document.getElementById('btnDevClear');
+  const stageControls    = document.getElementById('stageControls');
+  const catNameInput     = document.getElementById('catName');
+  const submitBtn        = document.getElementById('btnSubmit');
+  const btnPetAll        = document.getElementById('btnPetAll');
+  const btnWebcam        = document.getElementById('btnWebcam');
+  const webcamPill       = document.getElementById('webcamPill');
+  const btnFullscreen    = document.getElementById('btnFullscreen');
+  const btnDevClear      = document.getElementById('btnDevClear');
 
   /* ----------------------------------------------------------
      State
   ---------------------------------------------------------- */
-  let panelOpen  = true;
-  let webcamOn   = false;
-
-  // All live cat entities on screen
-  // Each entry: { id, name, imageData, el, canvas, walkInterval }
-  const liveCats = [];
+  let panelOpen       = true;
+  let panelFullscreen = false;
+  let webcamOn        = false;
+  const liveCats      = [];
+  window._liveCats    = liveCats; // exposed for webcam.js hit detection
 
   /* ----------------------------------------------------------
      PANEL TOGGLE
@@ -48,25 +44,22 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   panelTab.addEventListener('click', () => setPanelOpen(!panelOpen));
-
-  // Panel starts open
   setPanelOpen(true);
 
   /* ----------------------------------------------------------
-     FULLSCREEN PANEL TOGGLE
+     FULLSCREEN PANEL
   ---------------------------------------------------------- */
-  let panelFullscreen = false;
-
   btnFullscreen.addEventListener('click', () => {
     panelFullscreen = !panelFullscreen;
     drawingPanel.classList.toggle('fullscreen', panelFullscreen);
-    interactiveSpace.classList.toggle('panel-closed', panelFullscreen); // hide space behind
-    btnFullscreen.textContent    = panelFullscreen ? '⤡' : '⤢';
-    btnFullscreen.title          = panelFullscreen ? 'Exit fullscreen' : 'Expand drawing canvas';
+    interactiveSpace.classList.toggle('panel-closed', panelFullscreen);
+    btnFullscreen.textContent = panelFullscreen ? '⤡' : '⤢';
+    btnFullscreen.title       = panelFullscreen ? 'Exit fullscreen' : 'Expand canvas';
   });
 
   /* ----------------------------------------------------------
-     SUBMIT — add a new cat to the space
+     SUBMIT — called from preview screen
+     Gets part dataURLs from drawing.js, builds rig, spawns cat
   ---------------------------------------------------------- */
   submitBtn.addEventListener('click', () => {
     const name = catNameInput.value.trim();
@@ -76,58 +69,63 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
-    const imageData = window.getDrawingDataURL ? window.getDrawingDataURL() : null;
-    if (!imageData) {
-      const wrap = document.querySelector('.canvas-wrap');
-      wrap.style.borderColor = 'var(--orange)';
-      setTimeout(() => { wrap.style.borderColor = ''; }, 900);
+    // Get individual part dataURLs from drawing.js
+    const parts = window.getPartDataURLs ? window.getPartDataURLs() : null;
+    if (!parts) {
+      alert('Draw your cat first!');
       return;
     }
 
-    const catData = { name, imageData, date: new Date().toISOString() };
+    submitBtn.disabled    = true;
+    submitBtn.textContent = 'Building...';
 
-    // Persist to gallery
+    const catData = {
+      name,
+      parts,                          // { head, body, lf_leg, ... }
+      imageData: parts.body || null,  // flat fallback for gallery thumbnail
+      date: new Date().toISOString(),
+    };
+
+    // Save to gallery
     if (window.addCatToGallery) window.addCatToGallery(catData);
 
-    // Spawn in the space
+    // Spawn in interactive space
     spawnCat(catData);
 
-    // Reset form
-    catNameInput.value = '';
-    catNameInput.placeholder = 'Name your cat...';
-    if (window.clearDrawing) window.clearDrawing();
-
-    // Close panel so user can see their cat appear
+    // Reset
+    catNameInput.value        = '';
+    catNameInput.placeholder  = 'Name your cat...';
+    submitBtn.disabled        = false;
+    submitBtn.textContent     = 'Add to world →';
+    if (window.clearAllParts) window.clearAllParts();
     setPanelOpen(false);
   });
 
   /* ----------------------------------------------------------
-     SPAWN CAT — create a .cat-entity in the interactive space
+     SPAWN CAT
   ---------------------------------------------------------- */
   function spawnCat(catData) {
-    if (spaceEmpty) spaceEmpty.hidden = true;
     stageControls.hidden = false;
 
-    const spaceW = interactiveSpace.offsetWidth;
-    const spaceH = interactiveSpace.offsetHeight;
-    const catSize = 160;
+    const spaceW  = interactiveSpace.offsetWidth  || 600;
+    const spaceH  = interactiveSpace.offsetHeight || 400;
+    const catSize = 192;
 
-    // Random starting position, kept within bounds
     const startX = randomBetween(20, Math.max(20, spaceW - catSize - 20));
     const startY = randomBetween(20, Math.max(20, spaceH - catSize - 60));
 
-    // Build entity element
     const entity = document.createElement('div');
-    entity.className = 'cat-entity';
+    entity.className  = 'cat-entity';
     entity.style.left = startX + 'px';
     entity.style.top  = startY + 'px';
 
-    const canvas = document.createElement('canvas');
-    canvas.width  = 200;
-    canvas.height = 200;
+    // Canvas sized to match rig output (240×240)
+    const canvas   = document.createElement('canvas');
+    canvas.width   = 240;
+    canvas.height  = 240;
 
     const nameLabel = document.createElement('span');
-    nameLabel.className = 'cat-entity-name';
+    nameLabel.className   = 'cat-entity-name';
     nameLabel.textContent = catData.name;
 
     const reactionEl = document.createElement('span');
@@ -138,100 +136,106 @@ document.addEventListener('DOMContentLoaded', () => {
     entity.appendChild(nameLabel);
     interactiveSpace.appendChild(entity);
 
-    // Render idle animation via rig.js
-    if (window.renderCatOnCanvas) {
+    // Build rig — passes parts object to rig.js
+    let rig = null;
+    if (catData.parts && window.buildRig) {
+      rig = window.buildRig(canvas, catData.parts, 'idle');
+    } else if (window.renderCatOnCanvas) {
       window.renderCatOnCanvas(canvas, catData.imageData, 'idle');
-    } else {
-      fallbackDraw(canvas, catData.imageData);
     }
 
-    // Store reference
     const catEntry = {
-      id: Date.now() + Math.random(),
-      name: catData.name,
-      imageData: catData.imageData,
-      el: entity,
+      id:           Date.now() + Math.random(),
+      name:         catData.name,
+      parts:        catData.parts,
+      imageData:    catData.imageData,
+      el:           entity,
       canvas,
+      rig,
       reactionEl,
       walkInterval: null,
-      x: startX,
-      y: startY,
+      x:            startX,
+      y:            startY,
+      _walkEndTimer:    null,
+      _reactionTimer:   null,
     };
 
     liveCats.push(catEntry);
-
-    // Start walking
     startWalking(catEntry);
   }
 
   /* ----------------------------------------------------------
-     WALKING — cats roam the interactive space
-     Each cat picks a new random destination every few seconds
-     and smoothly transitions there via CSS transition.
-     Week 3: replace the idle animation with a walk cycle here.
+     WALKING
   ---------------------------------------------------------- */
+  // Exposed so webcam.js can restart a frozen cat's walk
+  window._restartCatWalking = function (cat) {
+    startWalking(cat);
+  };
+
   function startWalking(cat) {
-    function pickNewDestination() {
-      const spaceW  = interactiveSpace.offsetWidth;
-      const spaceH  = interactiveSpace.offsetHeight;
-      const catSize = 160;
+    function pickDestination() {
+      const spaceW  = interactiveSpace.offsetWidth  || 600;
+      const spaceH  = interactiveSpace.offsetHeight || 400;
+      const catSize = 192;
 
       const newX = randomBetween(10, Math.max(10, spaceW - catSize - 10));
       const newY = randomBetween(10, Math.max(10, spaceH - catSize - 50));
 
-      // Flip direction based on horizontal movement
-      const goingLeft = newX < cat.x;
-      cat.el.classList.toggle('facing-left', goingLeft);
-
+      cat.el.classList.toggle('facing-left', newX < cat.x);
       cat.x = newX;
       cat.y = newY;
-
       cat.el.style.left = newX + 'px';
       cat.el.style.top  = newY + 'px';
+
+      setRigState(cat, 'walk');
+      clearTimeout(cat._walkEndTimer);
+      cat._walkEndTimer = setTimeout(() => setRigState(cat, 'idle'), 12200); // matches 12s CSS transition
     }
 
-    // Pick first destination after a short random delay so
-    // cats don't all move at the same time
-    const initialDelay = randomBetween(500, 3000);
     setTimeout(() => {
-      pickNewDestination();
-      // Then walk every 4–8 seconds
-      cat.walkInterval = setInterval(() => {
-        pickNewDestination();
-      }, randomBetween(4000, 8000));
-    }, initialDelay);
+      pickDestination();
+      cat.walkInterval = setInterval(pickDestination, randomBetween(14000, 22000)); // slow lazy roaming
+    }, randomBetween(600, 3000));
   }
 
   /* ----------------------------------------------------------
-     TRIGGER REACTION on all cats
+     Set rig state on a cat
+  ---------------------------------------------------------- */
+  function setRigState(cat, state) {
+    if (cat.rig) {
+      cat.rig.setState(state);
+    } else if (window.triggerCatState) {
+      window.triggerCatState(cat.canvas, cat.parts || cat.imageData, state);
+    }
+  }
+
+  /* ----------------------------------------------------------
+     TRIGGER ALL — pet or hiss every cat on screen
   ---------------------------------------------------------- */
   function triggerAll(state) {
-    const reactions = {
-      pet:  'purrrr ♡',
-      hiss: 'HSSSS!!',
-    };
+    const reactions = { pet: 'purrrr ♡', hiss: 'HSSSS!!' };
 
     liveCats.forEach(cat => {
-      // Animate via rig.js
-      if (window.triggerCatState) {
-        window.triggerCatState(cat.canvas, cat.imageData, state);
-      }
+      setRigState(cat, state);
 
-      // Show reaction bubble
-      const text = reactions[state] || '';
+      clearTimeout(cat._reactionTimer);
+      cat._reactionTimer = setTimeout(
+        () => setRigState(cat, 'idle'),
+        state === 'hiss' ? 3200 : 2500
+      );
+
+      const text = reactions[state];
       if (text) {
         cat.reactionEl.textContent = text;
         cat.reactionEl.classList.remove('show');
-        void cat.reactionEl.offsetWidth; // force reflow
+        void cat.reactionEl.offsetWidth;
         cat.reactionEl.classList.add('show');
-        cat.reactionEl.addEventListener('animationend', () => {
-          cat.reactionEl.classList.remove('show');
-        }, { once: true });
+        cat.reactionEl.addEventListener('animationend',
+          () => cat.reactionEl.classList.remove('show'), { once: true });
       }
     });
   }
 
-  // Expose so webcam.js can call it
   window.triggerReaction = triggerAll;
 
   /* ----------------------------------------------------------
@@ -262,47 +266,53 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   /* ----------------------------------------------------------
-     DEV CLEAR — wipes all cats from localStorage and the space
+     DEV CLEAR
   ---------------------------------------------------------- */
   btnDevClear.addEventListener('click', () => {
-    if (!confirm('Clear ALL cats from storage? This cannot be undone.')) return;
-
+    if (!confirm('Clear ALL cats? Cannot be undone.')) return;
     localStorage.removeItem('pawsona_cats_v1');
-
     liveCats.forEach(cat => {
       clearInterval(cat.walkInterval);
+      clearTimeout(cat._walkEndTimer);
+      clearTimeout(cat._reactionTimer);
+      if (cat.rig) cat.rig.stop();
       cat.el.remove();
     });
     liveCats.length = 0;
-
-    if (spaceEmpty) spaceEmpty.hidden = false;
     stageControls.hidden = true;
-    webcamPill.hidden = true;
-
-    console.log('Pawsona: all cats cleared.');
+    webcamPill.hidden    = true;
+    if (webcamOn && window.stopWebcam) window.stopWebcam();
+    webcamOn = false;
   });
 
   /* ----------------------------------------------------------
-     Keyboard shortcut — P to pet all
+     RESTORE CATS ON PAGE LOAD
+     Reads saved cats from localStorage and spawns them back
+     into the interactive space so they survive refresh.
   ---------------------------------------------------------- */
-  document.addEventListener('keydown', (e) => {
-    if ((e.key === 'p' || e.key === 'P') && liveCats.length > 0) {
-      triggerAll('pet');
-    }
-  });
+  function restoreSavedCats() {
+    if (!window.loadCatsFromStorage) return;
+    const saved = window.loadCatsFromStorage();
+    if (saved.length === 0) return;
 
-  /* ----------------------------------------------------------
-     Helpers
-  ---------------------------------------------------------- */
-  function randomBetween(min, max) {
-    return Math.floor(Math.random() * (max - min + 1)) + min;
+    // Stagger spawns slightly so they don't all pile on top of each other
+    saved.forEach((catData, i) => {
+      setTimeout(() => spawnCat(catData), i * 120);
+    });
   }
 
-  function fallbackDraw(canvas, imageDataURL) {
-    const ctx = canvas.getContext('2d');
-    const img = new Image();
-    img.onload = () => ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    img.src = imageDataURL;
+  restoreSavedCats();
+
+  /* ----------------------------------------------------------
+     Keyboard shortcuts
+  ---------------------------------------------------------- */
+  document.addEventListener('keydown', e => {
+    if ((e.key === 'p' || e.key === 'P') && liveCats.length > 0) triggerAll('pet');
+    if ((e.key === 'h' || e.key === 'H') && liveCats.length > 0) triggerAll('hiss');
+  });
+
+  function randomBetween(min, max) {
+    return Math.floor(Math.random() * (max - min + 1)) + min;
   }
 
 });

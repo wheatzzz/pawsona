@@ -1,40 +1,37 @@
 /* ============================================================
-   gallery.js
-   - Saves cats to localStorage
-   - Self-initialises on shelter.html (detects page by galleryGrid)
-   - No external renderShelter() call needed in shelter.html
-   Exposes:
-     window.addCatToGallery(catData)
-     window.clearAllCats()
+   gallery.js — Persistent storage + shelter rendering
+   Handles both new parts-based cats and legacy flat-image cats.
 ============================================================ */
 
 (function () {
 
   const STORAGE_KEY = 'pawsona_cats_v1';
 
-  /* ----------------------------------------------------------
-     Storage helpers
-  ---------------------------------------------------------- */
-  function loadCats() {
+  window.loadCatsFromStorage = function () {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       return raw ? JSON.parse(raw) : [];
-    } catch {
-      return [];
-    }
+    } catch { return []; }
+  };
+
+  function loadCats() {
+    return window.loadCatsFromStorage();
   }
 
   function saveCats(cats) {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(cats));
+      const serialised = JSON.stringify(cats);
+      // Warn if approaching localStorage limit (~5MB)
+      if (serialised.length > 4_000_000) {
+        console.warn(`Pawsona: storage is large (${(serialised.length/1024/1024).toFixed(1)}MB) — older cats may not save`);
+      }
+      localStorage.setItem(STORAGE_KEY, serialised);
     } catch (e) {
-      console.warn('Pawsona: save failed', e);
+      console.error('Pawsona: localStorage full — cat not saved', e);
+      alert('Storage is full! Visit the Cat Shelter and clear some cats to make room.');
     }
   }
 
-  /* ----------------------------------------------------------
-     Public API
-  ---------------------------------------------------------- */
   window.addCatToGallery = function (catData) {
     const cats = loadCats();
     cats.push(catData);
@@ -46,20 +43,41 @@
   };
 
   /* ----------------------------------------------------------
-     Idle bob animation
+     Animate a canvas — defers until rig.js is confirmed ready
   ---------------------------------------------------------- */
-  function idleAnimate(canvas, imageDataURL) {
+  function animateCanvas(canvas, catData) {
+    function tryRender() {
+      if (catData.parts && typeof catData.parts === 'object' && catData.parts.body) {
+        if (window.renderCatOnCanvas) {
+          window.renderCatOnCanvas(canvas, catData.parts, 'idle');
+          return true;
+        }
+      }
+      if (catData.imageData) {
+        simpleBob(canvas, catData.imageData);
+        return true;
+      }
+      return false;
+    }
+
+    // Try immediately — works if rig.js already loaded
+    if (tryRender()) return;
+
+    // rig.js not ready yet — retry after scripts finish loading
+    window.addEventListener('load', () => tryRender(), { once: true });
+  }
+
+  function simpleBob(canvas, imageDataURL) {
     const ctx = canvas.getContext('2d');
     const img = new Image();
-    let frame = 0;
-    img.onload = function () {
+    let f = 0;
+    img.onload = () => {
       (function loop() {
         requestAnimationFrame(loop);
-        frame++;
+        f++;
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         ctx.save();
-        var bob = Math.sin(frame * 0.03) * 1.5;
-        ctx.translate(canvas.width / 2, canvas.height / 2 + bob);
+        ctx.translate(canvas.width / 2, canvas.height / 2 + Math.sin(f * 0.03) * 1.5);
         ctx.drawImage(img, -canvas.width / 2, -canvas.height / 2, canvas.width, canvas.height);
         ctx.restore();
       })();
@@ -71,32 +89,31 @@
      Zoom modal
   ---------------------------------------------------------- */
   function openZoomModal(catData) {
-    var existing = document.getElementById('catZoomModal');
+    const existing = document.getElementById('catZoomModal');
     if (existing) existing.remove();
 
-    var overlay = document.createElement('div');
+    const overlay = document.createElement('div');
     overlay.id = 'catZoomModal';
     overlay.className = 'zoom-modal-overlay';
 
-    var modal = document.createElement('div');
+    const modal = document.createElement('div');
     modal.className = 'zoom-modal';
 
-    var closeBtn = document.createElement('button');
+    const closeBtn = document.createElement('button');
     closeBtn.className = 'zoom-modal-close';
     closeBtn.textContent = '✕';
-    closeBtn.setAttribute('aria-label', 'Close');
 
-    var canvas = document.createElement('canvas');
-    canvas.width  = 500;
-    canvas.height = 500;
+    const canvas = document.createElement('canvas');
+    canvas.width  = 240;
+    canvas.height = 240;
     canvas.className = 'zoom-modal-canvas';
 
-    var nameEl = document.createElement('h2');
-    nameEl.className = 'zoom-modal-name';
+    const nameEl = document.createElement('h2');
+    nameEl.className   = 'zoom-modal-name';
     nameEl.textContent = catData.name;
 
-    var dateEl = document.createElement('p');
-    dateEl.className = 'zoom-modal-date';
+    const dateEl = document.createElement('p');
+    dateEl.className   = 'zoom-modal-date';
     dateEl.textContent = new Date(catData.date).toLocaleDateString('en-AU', {
       weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'
     });
@@ -108,59 +125,45 @@
     overlay.appendChild(modal);
     document.body.appendChild(overlay);
 
-    idleAnimate(canvas, catData.imageData);
+    animateCanvas(canvas, catData);
 
-    // Animate in — must happen after append so transition fires
-    requestAnimationFrame(function () {
-      requestAnimationFrame(function () {
-        overlay.classList.add('open');
-      });
-    });
+    requestAnimationFrame(() => requestAnimationFrame(() => overlay.classList.add('open')));
 
     function close() {
       overlay.classList.remove('open');
-      overlay.addEventListener('transitionend', function () {
-        overlay.remove();
-      }, { once: true });
+      overlay.addEventListener('transitionend', () => overlay.remove(), { once: true });
     }
-
     closeBtn.addEventListener('click', close);
-    overlay.addEventListener('click', function (e) {
-      if (e.target === overlay) close();
-    });
-    document.addEventListener('keydown', function handler(e) {
-      if (e.key === 'Escape') {
-        close();
-        document.removeEventListener('keydown', handler);
-      }
+    overlay.addEventListener('click', e => { if (e.target === overlay) close(); });
+    document.addEventListener('keydown', function h(e) {
+      if (e.key === 'Escape') { close(); document.removeEventListener('keydown', h); }
     });
   }
 
   /* ----------------------------------------------------------
-     Build a single gallery card
+     Build gallery card
   ---------------------------------------------------------- */
   function buildCard(catData) {
-    var card = document.createElement('div');
+    const card = document.createElement('div');
     card.className = 'cat-card';
-    card.style.cursor = 'pointer';
 
-    var wrap = document.createElement('div');
+    const wrap = document.createElement('div');
     wrap.className = 'cat-card-canvas-wrap';
 
-    var canvas = document.createElement('canvas');
+    const canvas = document.createElement('canvas');
     canvas.width  = 180;
     canvas.height = 180;
     wrap.appendChild(canvas);
 
-    var info = document.createElement('div');
+    const info = document.createElement('div');
     info.className = 'cat-card-info';
 
-    var nameEl = document.createElement('p');
-    nameEl.className = 'cat-card-name';
+    const nameEl = document.createElement('p');
+    nameEl.className   = 'cat-card-name';
     nameEl.textContent = catData.name;
 
-    var dateEl = document.createElement('p');
-    dateEl.className = 'cat-card-date';
+    const dateEl = document.createElement('p');
+    dateEl.className   = 'cat-card-date';
     dateEl.textContent = new Date(catData.date).toLocaleDateString('en-AU', {
       day: 'numeric', month: 'short', year: 'numeric'
     });
@@ -170,36 +173,31 @@
     card.appendChild(wrap);
     card.appendChild(info);
 
-    idleAnimate(canvas, catData.imageData);
-    card.addEventListener('click', function () { openZoomModal(catData); });
+    animateCanvas(canvas, catData);
+    card.addEventListener('click', () => openZoomModal(catData));
 
     return card;
   }
 
   /* ----------------------------------------------------------
      Render shelter grid
-     Called internally — self-triggered on DOMContentLoaded
-     when galleryGrid is present on the page.
   ---------------------------------------------------------- */
   function renderShelter() {
-    var grid       = document.getElementById('galleryGrid');
-    var emptyState = document.getElementById('galleryEmpty');
-    var countEl    = document.getElementById('shelterCount');
+    const grid       = document.getElementById('galleryGrid');
+    const emptyState = document.getElementById('galleryEmpty');
+    const countEl    = document.getElementById('shelterCount');
 
-    if (!grid) return; // not on shelter page
+    if (!grid) return;
 
-    // Remove any previously rendered cards
-    var existing = grid.querySelectorAll('.cat-card');
-    existing.forEach(function (c) { c.remove(); });
+    grid.querySelectorAll('.cat-card').forEach(c => c.remove());
 
-    var cats = loadCats();
-    var n    = cats.length;
+    const cats = loadCats();
+    const n    = cats.length;
 
     if (countEl) {
-      countEl.textContent = n === 0
-        ? 'No cats yet'
+      countEl.textContent = n === 0 ? 'No cats yet'
         : n === 1 ? '1 cat lives here'
-        : n + ' cats live here';
+        : `${n} cats live here`;
     }
 
     if (n === 0) {
@@ -208,39 +206,32 @@
     }
 
     if (emptyState) emptyState.hidden = true;
-
-    // Newest first
-    cats.slice().reverse().forEach(function (cat) {
-      grid.appendChild(buildCard(cat));
-    });
-  }
-
-  /* ----------------------------------------------------------
-     Self-initialise on shelter page
-     Waits for DOMContentLoaded so the grid element exists
-  ---------------------------------------------------------- */
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', function () {
-      renderShelter();
-      wireShelterClearBtn();
-    });
-  } else {
-    // DOM already ready (script loaded late / defer)
-    renderShelter();
-    wireShelterClearBtn();
+    cats.slice().reverse().forEach(cat => grid.appendChild(buildCard(cat)));
   }
 
   function wireShelterClearBtn() {
-    var btn = document.getElementById('btnShelterClear');
+    const btn = document.getElementById('btnShelterClear');
     if (!btn) return;
-    btn.addEventListener('click', function () {
-      if (!confirm('Clear ALL cats from storage? This cannot be undone.')) return;
+    btn.addEventListener('click', () => {
+      if (!confirm('Clear ALL cats? Cannot be undone.')) return;
       window.clearAllCats();
       renderShelter();
     });
   }
 
-  // Also expose for index.html's dev clear button
-  window._renderShelter = renderShelter;
+  /* ----------------------------------------------------------
+     Self-init on shelter page — waits for window load so all
+     deferred scripts (rig.js) are ready before rendering
+  ---------------------------------------------------------- */
+  function init() {
+    renderShelter();
+    wireShelterClearBtn();
+  }
+
+  if (document.readyState === 'complete') {
+    init();
+  } else {
+    window.addEventListener('load', init, { once: true });
+  }
 
 })();
