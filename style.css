@@ -511,3 +511,48 @@ input[type="color"] {
   .interactive-space { left: 0 !important; top: calc(var(--nav-h) + 85vh); }
   .panel-tab { top: calc(var(--nav-h) + 85vh); left: 50%; transform: translateX(-50%); writing-mode: horizontal-tb; width: auto; padding: 0.4rem 1rem; border-radius: 0 0 var(--radius-md) var(--radius-md); }
 }
+/* ============================================================
+   YELL STATE — cat zooms to centre and freaks out
+============================================================ */
+.cat-entity.yelling {
+  z-index: 500;
+  transition: none !important;
+}
+.cat-entity.yelling canvas {
+  /* Scale up ~2.5x around the canvas centre */
+  transform: scaleX(-1) scale(3.125) !important;
+  transition: transform 0.12s cubic-bezier(0.16,1,0.3,1) !important;
+  filter: drop-shadow(0 0 18px rgba(224,122,53,0.55));
+}
+.cat-entity.facing-left.yelling canvas {
+  transform: scaleX(1) scale(3.125) !important;
+}
+
+/* ============================================================
+   SWEAR BUBBLES
+============================================================ */
+.swear-bubble {
+  position: absolute;
+  /* Centre on the cat entity, then offset randomly via --ox/--oy */
+  left: 50%;
+  top: 50%;
+  transform: translate(calc(-50% + var(--ox, 0px)), calc(-50% + var(--oy, 0px)));
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  color: var(--orange-dark);
+  background: var(--white);
+  border: 2px solid var(--orange);
+  border-radius: 12px;
+  padding: 3px 9px;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 600;
+  animation: swearPop 0.9s ease-out forwards;
+}
+@keyframes swearPop {
+  0%   { opacity: 0; transform: translate(calc(-50% + var(--ox, 0px)), calc(-50% + var(--oy, 0px))) scale(0.4); }
+  15%  { opacity: 1; transform: translate(calc(-50% + var(--ox, 0px)), calc(-50% + var(--oy, 0px))) scale(1.15); }
+  30%  { transform: translate(calc(-50% + var(--ox, 0px)), calc(-50% + var(--oy, 0px))) scale(1.0); }
+  70%  { opacity: 1; }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--ox, 0px)), calc(calc(-50% + var(--oy, 0px)) - 24px)) scale(0.85); }
+}

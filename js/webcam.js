@@ -21,15 +21,28 @@
   const CURL_HIST_LEN = 3;  // smaller history = more responsive
   let   curlPeak      = false;
 
+  // ── Face / absence detection ──────────────────────────────
+  let faceModel          = null;
+  let faceDetecting      = false;
+  let faceRafId          = null;
+  let eyesClosedSince    = null;   // timestamp when both eyes first closed
+  let faceGoneSince      = null;   // timestamp when face first disappeared
+  let yellActive         = false;
+  let yellSwearInterval  = null;
+  const YELL_TRIGGER_MS  = 5000;  // 5 seconds
+
   /* ----------------------------------------------------------
      DOM
   ---------------------------------------------------------- */
   const video    = document.getElementById('webcamFeed');
   const statusEl = document.getElementById('webcamStatus');
   let   handCursor = null;
-  let   devOverlay = null;
-  let   devCanvas  = null;
-  let   devCtx     = null;
+  let   devOverlay    = null;
+  let   devCanvas     = null;   // hand landmark canvas
+  let   devCtx        = null;
+  let   faceDevCanvas = null;   // face landmark canvas
+  let   faceDevCtx    = null;
+  let   _lastFaceDevData = {};  // latest face stats for rendering
 
   /* ----------------------------------------------------------
      DEV OVERLAY
@@ -42,80 +55,128 @@
       position: fixed;
       bottom: 80px;
       right: 16px;
-      width: 280px;
-      background: rgba(0,0,0,0.82);
-      border-radius: 12px;
-      padding: 10px;
+      width: 310px;
+      background: rgba(10,10,14,0.92);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 14px;
+      padding: 12px;
       z-index: 9999;
       font-family: monospace;
       font-size: 12px;
       color: #fff;
       display: none;
+      backdrop-filter: blur(6px);
+      box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+      max-height: 90vh;
+      overflow-y: auto;
     `;
 
-    // Webcam feed preview
+    // ── Header ──────────────────────────────────────────────
+    const header = document.createElement('div');
+    header.style.cssText = `
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 10px;
+    `;
+    const title = document.createElement('span');
+    title.textContent = '🐾 Pawsona Dev';
+    title.style.cssText = 'font-weight: bold; font-size: 13px; color: #f90;';
+
+    const closeBtn = document.createElement('button');
+    closeBtn.textContent = '✕';
+    closeBtn.style.cssText = `
+      background: rgba(255,255,255,0.1); border: none; color: #aaa;
+      border-radius: 6px; padding: 2px 7px; cursor: pointer;
+      font-family: monospace; font-size: 12px;
+    `;
+    closeBtn.addEventListener('click', toggleDev);
+    header.appendChild(title);
+    header.appendChild(closeBtn);
+
+    // ── SECTION: Webcam feed + landmark canvases ─────────────
+    const feedSection = document.createElement('div');
+    feedSection.style.cssText = 'position: relative; margin-bottom: 8px;';
+
     const videoPreview = document.createElement('video');
-    videoPreview.srcObject = video.srcObject;
-    videoPreview.autoplay  = true;
-    videoPreview.muted     = true;
+    videoPreview.id          = 'devVideoPreview';
+    videoPreview.autoplay    = true;
+    videoPreview.muted       = true;
     videoPreview.playsInline = true;
     videoPreview.style.cssText = `
-      width: 100%;
-      border-radius: 8px;
-      display: block;
-      margin-bottom: 8px;
+      width: 100%; border-radius: 8px; display: block;
       transform: scaleX(-1);
     `;
-    videoPreview.id = 'devVideoPreview';
 
-    // Canvas for drawing landmarks on top of preview
+    // Hand landmark canvas
     devCanvas = document.createElement('canvas');
-    devCanvas.width  = 280;
-    devCanvas.height = 157; // 16:9 at 280px wide
+    devCanvas.width  = 310;
+    devCanvas.height = 174;
     devCanvas.style.cssText = `
-      position: absolute;
-      top: 10px;
-      left: 10px;
-      width: 260px;
-      border-radius: 8px;
-      pointer-events: none;
+      position: absolute; top: 0; left: 0;
+      width: 100%; height: 100%;
+      border-radius: 8px; pointer-events: none;
     `;
     devCtx = devCanvas.getContext('2d');
 
-    // Stats panel
-    const stats = document.createElement('div');
-    stats.id = 'devStats';
-    stats.style.cssText = `
-      padding: 4px 6px;
-      background: rgba(255,255,255,0.08);
-      border-radius: 6px;
-      line-height: 1.8;
+    // Face landmark canvas (on top of hand canvas)
+    faceDevCanvas = document.createElement('canvas');
+    faceDevCanvas.width  = 310;
+    faceDevCanvas.height = 174;
+    faceDevCanvas.style.cssText = `
+      position: absolute; top: 0; left: 0;
+      width: 100%; height: 100%;
+      border-radius: 8px; pointer-events: none;
+    `;
+    faceDevCtx = faceDevCanvas.getContext('2d');
+
+    feedSection.appendChild(videoPreview);
+    feedSection.appendChild(devCanvas);
+    feedSection.appendChild(faceDevCanvas);
+
+    // ── SECTION: Hand detection stats ───────────────────────
+    const handLabel = document.createElement('div');
+    handLabel.textContent = '✋  Hand Detection';
+    handLabel.style.cssText = `
+      color: #4af; font-size: 10px; font-weight: bold;
+      letter-spacing: 0.08em; text-transform: uppercase;
+      margin: 8px 0 4px;
     `;
 
-    const closeBtn = document.createElement('button');
-    closeBtn.textContent = '✕ close dev';
-    closeBtn.style.cssText = `
-      width: 100%;
-      margin-top: 8px;
-      background: rgba(255,255,255,0.1);
-      border: none;
-      color: #fff;
-      border-radius: 6px;
-      padding: 4px;
-      cursor: pointer;
-      font-family: monospace;
-      font-size: 11px;
+    const handStats = document.createElement('div');
+    handStats.id = 'devStats';
+    handStats.style.cssText = `
+      padding: 6px 8px;
+      background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(100,180,255,0.15);
+      border-radius: 8px;
+      line-height: 2;
     `;
-    closeBtn.addEventListener('click', toggleDev);
 
-    const wrap = document.createElement('div');
-    wrap.style.position = 'relative';
-    wrap.appendChild(videoPreview);
-    wrap.appendChild(devCanvas);
+    // ── SECTION: Face detection stats ───────────────────────
+    const faceLabel = document.createElement('div');
+    faceLabel.textContent = '👁  Face Detection';
+    faceLabel.style.cssText = `
+      color: #f90; font-size: 10px; font-weight: bold;
+      letter-spacing: 0.08em; text-transform: uppercase;
+      margin: 10px 0 4px;
+    `;
 
-    devOverlay.appendChild(wrap);
-    devOverlay.appendChild(stats);
-    devOverlay.appendChild(closeBtn);
+    const faceStats = document.createElement('div');
+    faceStats.id = 'devFaceStats';
+    faceStats.style.cssText = `
+      padding: 6px 8px;
+      background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,150,0,0.2);
+      border-radius: 8px;
+      line-height: 2;
+    `;
+
+    // ── Assemble ─────────────────────────────────────────────
+    devOverlay.appendChild(header);
+    devOverlay.appendChild(feedSection);
+    devOverlay.appendChild(handLabel);
+    devOverlay.appendChild(handStats);
+    devOverlay.appendChild(faceLabel);
+    devOverlay.appendChild(faceStats);
     document.body.appendChild(devOverlay);
   }
 
@@ -124,10 +185,12 @@
     if (!devOverlay) createDevOverlay();
     devOverlay.style.display = devMode ? 'block' : 'none';
 
-    // Sync video preview source
-    if (devMode && video.srcObject) {
+    if (devMode) {
+      // Sync video preview
       const preview = document.getElementById('devVideoPreview');
-      if (preview) preview.srcObject = video.srcObject;
+      if (preview && video.srcObject) preview.srcObject = video.srcObject;
+      // Seed face stats with last known values so panel isn't blank
+      if (Object.keys(_lastFaceDevData).length) updateFaceDevStats(_lastFaceDevData);
     }
   }
 
@@ -136,16 +199,71 @@
     const stats = document.getElementById('devStats');
     if (!stats) return;
 
-    const curlBar = '█'.repeat(Math.round(data.curl * 10)) + '░'.repeat(10 - Math.round(data.curl * 10));
+    const curlPct = Math.round(data.curl * 100);
+    const curlBar = makeBar(curlPct, 100, 10, '#ff9', '#333');
+    const stateCol   = data.petting ? '#f90' : data.hovering ? '#4af' : '#888';
+    const stateLabel = data.petting ? '🐾 PETTING!' : data.hovering ? '✋ hovering' : '— idle';
 
-    stats.innerHTML = `
-      <span style="color:#aaa">hand detected:</span> <span style="color:${data.detected ? '#4f4' : '#f44'}">${data.detected ? '✓ YES' : '✗ NO'}</span><br>
-      <span style="color:#aaa">palm down:</span>     <span style="color:${data.palmDown ? '#4f4' : '#f44'}">${data.palmDown ? '✓' : '✗'}</span><br>
-      <span style="color:#aaa">hand flat:</span>     <span style="color:${data.flat ? '#4f4' : '#f44'}">${data.flat ? '✓' : '✗'}</span><br>
-      <span style="color:#aaa">curl:</span>          <span style="color:#ff9">${curlBar} ${(data.curl * 100).toFixed(0)}%</span><br>
-      <span style="color:#aaa">curl peak:</span>     <span style="color:${data.peak ? '#f90' : '#aaa'}">${data.peak ? '⚡ CONTRACTING' : 'waiting'}</span><br>
-      <span style="color:#aaa">state:</span>         <span style="color:${data.petting ? '#f90' : '#4af'}">${data.petting ? '🐾 PETTING!' : data.hovering ? '✋ hovering' : 'idle'}</span>
-    `.replace(/\s+/g, ' ');
+    stats.innerHTML =
+      row('hand detected', data.detected ? '✓ YES' : '✗ NO', data.detected ? '#4f4' : '#f44') +
+      row('curl',          curlBar + ' ' + curlPct + '%',     '#ff9') +
+      row('curl peak',     data.peak ? '⚡ CONTRACTING' : 'waiting', data.peak ? '#f90' : '#666') +
+      row('state',         stateLabel, stateCol);
+  }
+
+  function updateFaceDevStats(data) {
+    _lastFaceDevData = data;
+    if (!devMode || !devOverlay) return;
+    const stats = document.getElementById('devFaceStats');
+    if (!stats) return;
+
+    const leftPct  = Math.round((data.leftEAR  || 0) * 1000) / 10;
+    const rightPct = Math.round((data.rightEAR || 0) * 1000) / 10;
+    const thresh   = Math.round(EYE_CLOSE_THRESH * 1000) / 10;
+
+    const leftBar  = makeBar(leftPct,  50, 8, data.leftClosed  ? '#f44' : '#4f4', '#333');
+    const rightBar = makeBar(rightPct, 50, 8, data.rightClosed ? '#f44' : '#4f4', '#333');
+
+    // Countdown: how many ms until yell triggers
+    let countdownStr = '—';
+    const now = Date.now();
+    if (data.eyesClosedSince) {
+      const elapsed = now - data.eyesClosedSince;
+      const remaining = Math.max(0, YELL_TRIGGER_MS - elapsed);
+      countdownStr = remaining > 0
+        ? '👁 eyes closed — ' + (remaining / 1000).toFixed(1) + 's'
+        : '⏱ threshold reached';
+    } else if (data.faceGoneSince) {
+      const elapsed = now - data.faceGoneSince;
+      const remaining = Math.max(0, YELL_TRIGGER_MS - elapsed);
+      countdownStr = remaining > 0
+        ? '🚶 away — ' + (remaining / 1000).toFixed(1) + 's'
+        : '⏱ threshold reached';
+    }
+
+    const yellCol   = data.yellActive ? '#f44' : '#888';
+    const yellLabel = data.yellActive ? '😾 YELLING!!' : '— calm';
+
+    stats.innerHTML =
+      row('face detected',  data.faceDetected ? '✓ YES' : '✗ NO',    data.faceDetected ? '#4f4' : '#f44') +
+      row('left EAR',       leftBar  + ' ' + leftPct.toFixed(1)  + (data.leftClosed  ? '  😑' : '  👁'), data.leftClosed  ? '#f44' : '#4f4') +
+      row('right EAR',      rightBar + ' ' + rightPct.toFixed(1) + (data.rightClosed ? '  😑' : '  👁'), data.rightClosed ? '#f44' : '#4f4') +
+      row('threshold',      thresh.toFixed(1) + ' (EAR)',             '#aaa') +
+      row('trigger in',     countdownStr,                              '#ff9') +
+      row('yell state',     yellLabel,                                 yellCol);
+  }
+
+  // ── Helpers ──────────────────────────────────────────────────
+  function row(label, value, colour) {
+    return '<span style="color:#666">' + label + ':</span> ' +
+           '<span style="color:' + colour + '">' + value + '</span><br>';
+  }
+
+  function makeBar(value, max, segments, fillCol, emptyCol) {
+    const filled = Math.round((value / max) * segments);
+    const empty  = segments - filled;
+    return '<span style="color:' + fillCol  + '">' + '█'.repeat(Math.max(0, filled)) + '</span>' +
+           '<span style="color:' + emptyCol + '">' + '░'.repeat(Math.max(0, empty))  + '</span>';
   }
 
   function drawLandmarks(landmarks) {
@@ -194,6 +312,58 @@
       devCtx.fillStyle = i === 0 ? '#ff0' : '#4af';
       devCtx.fill();
     });
+  }
+
+  /* ----------------------------------------------------------
+     Face landmarks on dev canvas
+     Draws eye contours + nose bridge highlight.
+     Landmarks use normalised {x,y,z} (FaceMesh format).
+  ---------------------------------------------------------- */
+  function drawFaceLandmarks(landmarks) {
+    if (!devMode || !faceDevCtx || !landmarks) {
+      if (faceDevCtx) faceDevCtx.clearRect(0, 0, faceDevCanvas.width, faceDevCanvas.height);
+      return;
+    }
+
+    const cw = faceDevCanvas.width;
+    const ch = faceDevCanvas.height;
+    faceDevCtx.clearRect(0, 0, cw, ch);
+
+    // FaceMesh normalised landmarks: x,y in [0,1] relative to image
+    // Mirror X to match mirrored video preview
+    function px(lm) { return { x: (1 - lm.x) * cw, y: lm.y * ch }; }
+
+    // Key eye contour indices (MediaPipe FaceMesh refined)
+    const leftEyeIdxs  = [33,246,161,160,159,158,157,173,133,155,154,153,145,144,163,7];
+    const rightEyeIdxs = [263,466,388,387,386,385,384,398,362,382,381,380,374,373,390,249];
+
+    function drawEyeContour(idxs, closed, hue) {
+      faceDevCtx.beginPath();
+      idxs.forEach((idx, i) => {
+        const p = px(landmarks[idx]);
+        i === 0 ? faceDevCtx.moveTo(p.x, p.y) : faceDevCtx.lineTo(p.x, p.y);
+      });
+      faceDevCtx.closePath();
+      faceDevCtx.strokeStyle = closed ? 'rgba(255,80,80,0.9)' : 'rgba(80,220,120,0.9)';
+      faceDevCtx.lineWidth   = 1.5;
+      faceDevCtx.stroke();
+      if (closed) {
+        faceDevCtx.fillStyle = 'rgba(255,80,80,0.18)';
+        faceDevCtx.fill();
+      }
+    }
+
+    const leftClosed  = _lastFaceDevData.leftClosed;
+    const rightClosed = _lastFaceDevData.rightClosed;
+    drawEyeContour(leftEyeIdxs,  leftClosed,  '#4f4');
+    drawEyeContour(rightEyeIdxs, rightClosed, '#4f4');
+
+    // Nose tip dot
+    const nose = px(landmarks[1]);
+    faceDevCtx.beginPath();
+    faceDevCtx.arc(nose.x, nose.y, 3, 0, Math.PI * 2);
+    faceDevCtx.fillStyle = 'rgba(255,200,50,0.8)';
+    faceDevCtx.fill();
   }
 
   /* ----------------------------------------------------------
@@ -385,14 +555,26 @@
     }
     window._frozenCat = cat;
 
-    // Stop walking
+    // Stop walking intervals
     if (cat.walkInterval) {
       clearInterval(cat.walkInterval);
       cat.walkInterval = null;
     }
     clearTimeout(cat._walkEndTimer);
+    clearTimeout(cat._reactionTimer);
 
-    // Switch to hover state — sitting with excited tail wag
+    // Snap CSS position to wherever the cat currently is so the
+    // in-progress transition doesn't keep sliding it.
+    const currentLeft = parseFloat(cat.el.style.left) || cat.x;
+    const currentTop  = parseFloat(cat.el.style.top)  || cat.y;
+    cat.el.style.transition = 'none';
+    cat.el.style.left = currentLeft + 'px';
+    cat.el.style.top  = currentTop  + 'px';
+    cat.x = currentLeft;
+    cat.y = currentTop;
+    // Re-enable transition on next frame (for unfreeze slide-away)
+    requestAnimationFrame(() => { cat.el.style.transition = ''; });
+
     if (cat.rig) cat.rig.setState('hover');
   }
 
@@ -401,6 +583,8 @@
     window._frozenCat = null;
     stopPurr();
     stopPettingBounce(cat);
+    setCursorPetting(false);
+    isPetting = false;
     if (cat.rig) cat.rig.setState('idle');
     if (window._restartCatWalking) window._restartCatWalking(cat);
   }
@@ -459,22 +643,21 @@
   function triggerPet(cx, cy) {
     if (petCooldown) return;
 
-    const cat = window._frozenCat || getCatUnderCursor(cx, cy);
-    if (!cat) return; // hand not over any cat — ignore
+    // Always derive cat from actual cursor position — never blindly use
+    // _frozenCat, since the hand may have moved away since it was frozen.
+    const cat = getCatUnderCursor(cx, cy);
+    if (!cat) return;
 
     petCooldown = true;
     isPetting   = true;
 
-    // Swap cursor to GIF
     setCursorPetting(true);
-
-    // Rig → pet animation
     if (cat.rig) cat.rig.setState('pet');
-
-    // Rapid bounce
     startPettingBounce(cat);
 
-    // Sound
+    // Start purr — it is looped, so it keeps playing until stopPurr() is
+    // called explicitly (in unfreezeCat when the hand leaves the cat).
+    // Do NOT schedule a stopPurr here.
     playPurr();
 
     // Purr text bubble
@@ -487,17 +670,17 @@
         () => cat.reactionEl.classList.remove('show'), { once: true });
     }
 
-    // After 2s — stop bounce, return to hover state
+    // After a short window, reset the pet rig back to hover so
+    // repeated squeezes each feel like a fresh pat.
+    // Purr and bounce keep going — only the rig state resets.
     setTimeout(() => {
-      stopPettingBounce(cat);
-      stopPurr();
-      if (cat.rig) cat.rig.setState('hover');
+      if (cat.rig && cat === window._frozenCat) cat.rig.setState('hover');
       isPetting = false;
       setCursorPetting(false);
-    }, 2000);
+    }, 1800);
 
-    // Cooldown so it doesn't retrigger instantly
-    setTimeout(() => { petCooldown = false; }, 2500);
+    // Short cooldown before the next squeeze can register
+    setTimeout(() => { petCooldown = false; }, 900);
   }
 
   /* ----------------------------------------------------------
@@ -559,13 +742,249 @@
   };
 
   /* ----------------------------------------------------------
+     Screech sound
+  ---------------------------------------------------------- */
+  const screechSound = new Audio('assets/screech.mp3');
+  screechSound.volume = 0.8;
+  screechSound.loop   = true;
+
+  function playScreech() {
+    screechSound.currentTime = 0;
+    screechSound.play().catch(() => {});
+  }
+
+  function stopScreech() {
+    screechSound.pause();
+    screechSound.currentTime = 0;
+  }
+
+  /* ----------------------------------------------------------
+     SWEAR BUBBLES
+  ---------------------------------------------------------- */
+  const SWEAR_SYMBOLS = ['@#$%!', '*&@!!', '!#@$', '%@#!', '&*$!', '#@!!', '$%^&', '!@#$%'];
+
+  function spawnSwearBubble(cat) {
+    if (!cat || !cat.el) return;
+    const bubble = document.createElement('div');
+    bubble.className = 'swear-bubble';
+    bubble.textContent = SWEAR_SYMBOLS[Math.floor(Math.random() * SWEAR_SYMBOLS.length)];
+    const ox = (Math.random() - 0.5) * 220;
+    const oy = (Math.random() - 0.5) * 180 - 60;
+    bubble.style.setProperty('--ox', ox + 'px');
+    bubble.style.setProperty('--oy', oy + 'px');
+    cat.el.appendChild(bubble);
+    bubble.addEventListener('animationend', () => bubble.remove(), { once: true });
+  }
+
+  function startSwearBubbles() {
+    if (yellSwearInterval) return;
+    yellSwearInterval = setInterval(() => {
+      if (!window._liveCats) return;
+      window._liveCats.forEach(cat => {
+        if (Math.random() < 0.6) spawnSwearBubble(cat);
+      });
+    }, 380);
+  }
+
+  function stopSwearBubbles() {
+    clearInterval(yellSwearInterval);
+    yellSwearInterval = null;
+    document.querySelectorAll('.swear-bubble').forEach(b => b.remove());
+  }
+
+  /* ----------------------------------------------------------
+     YELL STATE
+  ---------------------------------------------------------- */
+  function startYell() {
+    if (yellActive) return;
+    yellActive = true;
+    playScreech();
+    startSwearBubbles();
+    if (!window._liveCats) return;
+
+    const space  = document.getElementById('interactiveSpace');
+    const spaceW = space ? space.offsetWidth  : 600;
+    const spaceH = space ? space.offsetHeight : 400;
+    const cats   = window._liveCats;
+    const n      = cats.length;
+
+    // Cat display size at 2.5× scale = 192 * 2.5 = 480px
+    // Use the unscaled footprint (192px) for slot maths — CSS scale doesn't
+    // affect layout, so we space by the visual scaled width + a gap.
+    const CAT_SCALED = 192 * 3.125;  // visual width after CSS scale
+    const GAP        = 32;          // breathing room between cats
+    const totalW     = n * CAT_SCALED + (n - 1) * GAP;
+    const startX     = (spaceW - totalW) / 2;   // left edge of first slot
+    const centreY    = spaceH / 2 - 96;          // vertically centred (unscaled anchor)
+
+    cats.forEach((cat, i) => {
+      clearInterval(cat.walkInterval);
+      cat.walkInterval = null;
+      clearTimeout(cat._walkEndTimer);
+
+      // Slot centre in visual space, then convert to unscaled anchor position.
+      // The CSS transform-origin is 50% 50% of the 192px canvas, so the anchor
+      // point stays at the top-left of the unscaled element.
+      const slotCentreX = startX + i * (CAT_SCALED + GAP) + CAT_SCALED / 2;
+      const posX = slotCentreX - 96;   // 96 = half of 192px unscaled canvas
+
+      cat.el.style.transition = 'none';
+      cat.el.style.left = posX + 'px';
+      cat.el.style.top  = centreY + 'px';
+      cat.x = posX;
+      cat.y = centreY;
+      cat.el.classList.add('yelling');
+      if (cat.rig) cat.rig.setState('yell');
+    });
+  }
+
+  function stopYell() {
+    if (!yellActive) return;
+    yellActive = false;
+    stopScreech();
+    stopSwearBubbles();
+    if (!window._liveCats) return;
+    window._liveCats.forEach(cat => {
+      cat.el.classList.remove('yelling');
+      // Restore transition after a tick so the snap back is instant
+      requestAnimationFrame(() => {
+        cat.el.style.transition = '';
+      });
+      if (cat.rig) cat.rig.setState('idle');
+      if (window._restartCatWalking) {
+        setTimeout(() => window._restartCatWalking(cat), 300);
+      }
+    });
+  }
+
+  /* ----------------------------------------------------------
+     FACE DETECTION — EAR (Eye Aspect Ratio) via FaceMesh
+     Left eye:  upper=159, lower=145, left=33,  right=133
+     Right eye: upper=386, lower=374, left=263, right=362
+  ---------------------------------------------------------- */
+  const EYE_CLOSE_THRESH = 0.18;
+
+  function eyeAspectRatio(lm, upperIdx, lowerIdx, leftIdx, rightIdx) {
+    const upper = lm[upperIdx], lower = lm[lowerIdx];
+    const lft   = lm[leftIdx],  rgt   = lm[rightIdx];
+    if (!upper || !lower || !lft || !rgt) return 1;
+    const eyeH = Math.hypot(upper.x - lower.x, upper.y - lower.y, upper.z - lower.z);
+    const eyeW = Math.hypot(lft.x   - rgt.x,   lft.y  - rgt.y,   lft.z  - rgt.z);
+    return eyeW > 0 ? eyeH / eyeW : 1;
+  }
+
+  function handleFaceResults(results) {
+    const now   = Date.now();
+    const faces = results.multiFaceLandmarks;
+
+    if (!faces || faces.length === 0) {
+      eyesClosedSince = null;
+      if (!faceGoneSince) faceGoneSince = now;
+
+      updateFaceDevStats({
+        faceDetected: false, leftEAR: 0, rightEAR: 0,
+        leftClosed: false, rightClosed: false,
+        eyesClosedSince: null, faceGoneSince,
+        yellActive,
+      });
+      drawFaceLandmarks(null);
+
+      if (now - faceGoneSince >= YELL_TRIGGER_MS) startYell();
+      return;
+    }
+
+    faceGoneSince = null;
+
+    const lm       = faces[0];
+    const leftEAR  = eyeAspectRatio(lm, 159, 145, 33,  133);
+    const rightEAR = eyeAspectRatio(lm, 386, 374, 263, 362);
+    const leftClosed  = leftEAR  < EYE_CLOSE_THRESH;
+    const rightClosed = rightEAR < EYE_CLOSE_THRESH;
+    const closed      = leftClosed && rightClosed;
+
+    updateFaceDevStats({
+      faceDetected: true, leftEAR, rightEAR,
+      leftClosed, rightClosed,
+      eyesClosedSince, faceGoneSince: null,
+      yellActive,
+    });
+    drawFaceLandmarks(lm);
+
+    if (closed) {
+      if (!eyesClosedSince) eyesClosedSince = now;
+      if (now - eyesClosedSince >= YELL_TRIGGER_MS) startYell();
+    } else {
+      eyesClosedSince = null;
+      if (yellActive) stopYell();
+    }
+  }
+
+  async function startFaceDetection() {
+    if (faceDetecting) return;
+    faceDetecting = true;
+
+    if (!faceModel) {
+      try {
+        faceModel = new window.FaceMesh({
+          locateFile: file =>
+            `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`
+        });
+        faceModel.setOptions({
+          maxNumFaces:            1,
+          refineLandmarks:        true,
+          minDetectionConfidence: 0.5,
+          minTrackingConfidence:  0.5,
+        });
+        faceModel.onResults(handleFaceResults);
+        await faceModel.initialize().catch(() => {});
+      } catch (err) {
+        console.warn('Pawsona: FaceMesh init failed', err);
+        faceDetecting = false;
+        return;
+      }
+    }
+
+    async function faceLoop() {
+      if (!faceDetecting) return;
+      try {
+        if (video.readyState >= 2) await faceModel.send({ image: video });
+      } catch (_) {}
+      faceRafId = requestAnimationFrame(faceLoop);
+    }
+    faceRafId = requestAnimationFrame(faceLoop);
+  }
+
+  function stopFaceDetection() {
+    faceDetecting = false;
+    if (faceRafId) { cancelAnimationFrame(faceRafId); faceRafId = null; }
+    eyesClosedSince = null;
+    faceGoneSince   = null;
+    stopYell();
+  }
+
+  /* ----------------------------------------------------------
+     Wrap startWebcam / stopWebcam to include face detection
+  ---------------------------------------------------------- */
+  const _origStart = window.startWebcam;
+  window.startWebcam = async function () {
+    await _origStart();
+    startFaceDetection();
+  };
+
+  const _origStop = window.stopWebcam;
+  window.stopWebcam = function () {
+    stopFaceDetection();
+    _origStop();
+  };
+
+  /* ----------------------------------------------------------
      Keyboard: D to toggle dev overlay
   ---------------------------------------------------------- */
   document.addEventListener('keydown', e => {
     if (e.target.tagName === 'INPUT') return;
+    // D = toggle dev overlay (works whenever webcam is active)
     if ((e.key === 'd' || e.key === 'D') && !e.ctrlKey) {
-      // Only open dev if webcam is running
-      if (detecting) toggleDev();
+      if (detecting || faceDetecting) toggleDev();
     }
   });
 

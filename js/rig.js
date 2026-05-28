@@ -214,6 +214,18 @@
       lb_leg: _t => -10 + (Math.random() - 0.5) * 3,
       rb_leg: _t =>  10 + (Math.random() - 0.5) * 3,
     },
+
+    yell: {
+      // FULL CHAOS — front legs windmill in the air, body convulses,
+      // head thrashes side to side, tail whips violently
+      body:   _t => (Math.random() - 0.5) * 14,
+      head:   t  =>  Math.sin(t * 9)  * 18 + (Math.random() - 0.5) * 6,
+      tail:   t  =>  Math.sin(t * 11) * 50,         // full wild sweep
+      lf_leg: t  =>  Math.sin(t * 8)             * 70 - 40,  // swings way up high
+      rf_leg: t  =>  Math.sin(t * 8 + Math.PI)   * 70 - 40,  // alternates
+      lb_leg: _t => (Math.random() - 0.5) * 18,
+      rb_leg: _t => (Math.random() - 0.5) * 18,
+    },
   };
 
   /* ----------------------------------------------------------
